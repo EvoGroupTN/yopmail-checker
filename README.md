@@ -4,7 +4,7 @@ A dependency-free Manifest V3 Chrome extension that embeds the **real YOPmail we
 inside the toolbar popup. Type an address, read the inbox, and open it in a tab when you
 need the full site — no API scraping, no third-party service.
 
-Current version: **1.2.1**
+Current version: **1.2.2**
 
 ## Screenshots
 
@@ -77,6 +77,12 @@ If the embedded inbox still comes back with no message rows (and no human-check 
 the content script reports it and the popup retries once with a fresh prime — at most two
 extra attempts. After that it shows *"Mailbox looks empty — press Refresh, or use Open in
 tab."* and stops (no infinite reload loop).
+
+### Failed loads
+
+A dropped connection or a YOPmail error page would otherwise stay in the popup. The webmail
+page reports itself when it arrives; if it does not, the popup primes the session and loads
+it again (at most two extra attempts), then offers **Refresh** / **Open in tab**.
 
 ### Human check
 

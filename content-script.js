@@ -71,6 +71,9 @@
     return false;
   }
 
+  // Tell the popup the webmail page itself arrived (an error page never gets here).
+  if (document.getElementById('ifinbox')) notifyPopup('yopmail-ready');
+
   let wallNotified = false;
 
   function sample() {

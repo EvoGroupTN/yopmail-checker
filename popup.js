@@ -3,6 +3,11 @@ const STORAGE_ADDRESSES_KEY = 'yopmail_addresses';
 const WALL_KEY = 'yopmail_wall_detected';
 const MAX_ADDRESSES = 25;
 const EMPTY_RETRY_MAX = 2;
+const LOAD_RETRY_MAX = 2;
+// How long a frame that finished loading may take to report the webmail, and how
+// long a request may hang without finishing at all.
+const READY_GRACE_MS = 3000;
+const LOAD_TIMEOUT_MS = 15000;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,6 +34,12 @@ let emptyNoticeShown = false;
 // HTTP status of the most recent priming fetch (0 = network error / unknown).
 // Used to distinguish a rate-limited IP (429) from an empty mailbox.
 let lastPrimeStatus = 0;
+// Load watchdog: set once the embedded webmail page reports itself.
+let frameReady = false;
+let loadAttempts = 0;
+let loadTimer = null;
+// Bumped by every user-initiated load so that an older, slower one gives up.
+let loadGeneration = 0;
 
 function cleanAddress(raw) {
   let addr = (raw || '').trim().toLowerCase();
@@ -57,7 +68,7 @@ function setHint(text, show) {
 }
 
 function showWallHint() {
-  setHint('YOPmail is asking for a human check. Use Open in tab to continue.', true);
+  setHint('Human check: tick the box below (it can take a few seconds to appear), or use Open in tab.', true);
 }
 
 // The embedded challenge was solved: clear the wall flag, drop the wall hint and ask
@@ -65,7 +76,7 @@ function showWallHint() {
 // solves the challenge, so this is the most reliable trigger).
 function handleChallengeDone() {
   clearWallFlag();
-  if (els.hintText.textContent.indexOf('human check') !== -1) {
+  if (els.hintText.textContent.indexOf('Human check') !== -1) {
     hideHint();
   }
   try {
@@ -206,10 +217,60 @@ async function primeSession(address) {
   }
 }
 
+function armLoadTimer(ms) {
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(retryLoad, ms);
+}
+
+function showFrame(address) {
+  frameReady = false;
+  els.frame.src = getInboxUrl(address);
+  armLoadTimer(LOAD_TIMEOUT_MS);
+}
+
+// The webmail never showed up (network error, error page, hung request): prime and
+// load again, a bounded number of times, then say so.
+async function retryLoad() {
+  clearTimeout(loadTimer);
+  if (frameReady || !currentAddress) return;
+  if (lastPrimeStatus === 429) {
+    showRateLimitHint();
+    return;
+  }
+  if (loadAttempts >= LOAD_RETRY_MAX) {
+    showLoadFailedHint();
+    return;
+  }
+  loadAttempts += 1;
+  const generation = loadGeneration;
+  setHint('YOPmail did not load — retrying…', true);
+  await primeSession(currentAddress);
+  if (generation !== loadGeneration || frameReady) return;
+  if (lastPrimeStatus === 429) {
+    showRateLimitHint();
+    return;
+  }
+  showFrame(currentAddress);
+}
+
+function handleFrameReady() {
+  frameReady = true;
+  clearTimeout(loadTimer);
+  const text = els.hintText.textContent;
+  if (text.indexOf('did not load') !== -1) hideHint();
+}
+
+function showLoadFailedHint() {
+  setHint('YOPmail did not load — press Refresh, or use Open in tab.', true);
+}
+
 async function loadInbox(address) {
   const addr = cleanAddress(address);
   if (!isValidAddress(addr)) return;
   currentAddress = addr;
+  const generation = ++loadGeneration;
+  clearTimeout(loadTimer);
+  loadAttempts = 0;
   emptyAttempts = 0;
   emptyNoticeShown = false;
   els.input.value = addr;
@@ -217,8 +278,9 @@ async function loadInbox(address) {
   hideHint();
   await clearWallFlag();
   await primeSession(addr);
+  if (generation !== loadGeneration) return;
   if (lastPrimeStatus === 429) showRateLimitHint();
-  els.frame.src = getInboxUrl(addr);
+  showFrame(addr);
 }
 
 async function refreshInbox() {
@@ -227,6 +289,9 @@ async function refreshInbox() {
     if (!isValidAddress(addr)) return;
     currentAddress = addr;
   }
+  const generation = ++loadGeneration;
+  clearTimeout(loadTimer);
+  loadAttempts = 0;
   emptyAttempts = 0;
   emptyNoticeShown = false;
   hideHint();
@@ -234,11 +299,13 @@ async function refreshInbox() {
   await primeSession(currentAddress);
   if (lastPrimeStatus === 429) showRateLimitHint();
   // Reassigning src forces a reload on a cross-origin frame.
-  els.frame.src = getInboxUrl(currentAddress);
+  if (generation !== loadGeneration) return;
+  showFrame(currentAddress);
 }
 
 async function selfHealInbox() {
-  if (!currentAddress) return;
+  // A page that is not the webmail at all is the load watchdog's job.
+  if (!currentAddress || !frameReady) return;
   // A rate-limited IP is not an empty mailbox: never retry into a 429.
   if (lastPrimeStatus === 429) {
     showRateLimitHint();
@@ -254,7 +321,7 @@ async function selfHealInbox() {
     showRateLimitHint();
     return;
   }
-  els.frame.src = getInboxUrl(currentAddress);
+  showFrame(currentAddress);
 }
 
 function go() {
@@ -365,7 +432,9 @@ document.addEventListener('mousedown', (e) => {
 window.addEventListener('message', (event) => {
   if (event.origin !== 'https://yopmail.com' && event.origin !== 'https://www.yopmail.com') return;
   if (!event.data) return;
-  if (event.data.type === 'yopmail-wall') {
+  if (event.data.type === 'yopmail-ready') {
+    handleFrameReady();
+  } else if (event.data.type === 'yopmail-wall') {
     showWallHint();
   } else if (event.data.type === 'yopmail-challenge-done') {
     handleChallengeDone();
@@ -386,6 +455,8 @@ chrome.runtime.onMessage.addListener((message) => {
 // After the frame loads, decide which notice (if any) applies: a rate-limit
 // notice wins, then a real human-check wall, then a self-healed empty mailbox.
 els.frame.addEventListener('load', async () => {
+  // A finished load that is not the webmail gets a short grace period only.
+  if (currentAddress && !frameReady) armLoadTimer(READY_GRACE_MS);
   await sleep(600);
   if (lastPrimeStatus === 429) {
     showRateLimitHint();
@@ -399,7 +470,7 @@ els.frame.addEventListener('load', async () => {
     showEmptyNotice();
     return;
   }
-  hideHint();
+  if (frameReady) hideHint();
 });
 
 async function init() {
