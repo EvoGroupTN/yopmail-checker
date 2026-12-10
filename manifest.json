@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YOPmail Checker",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Embeds the YOPmail webmail in the toolbar popup, with session priming and an in-popup human check.",
   "permissions": [
     "storage",
@@ -28,6 +28,18 @@
     "service_worker": "background.js"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "https://yopmail.com/*",
+        "https://www.yopmail.com/*"
+      ],
+      "js": [
+        "frame-top.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
     {
       "matches": [
         "https://yopmail.com/*",

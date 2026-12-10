@@ -24,7 +24,8 @@
 
   function notifyPopup(type) {
     try {
-      window.parent.postMessage({ type, url: location.href }, '*');
+      // frame-top.js hides the popup from the page and keeps the real parent here.
+      (window.__yopmailCheckerHost || window.parent).postMessage({ type, url: location.href }, '*');
     } catch (err) {
       // Cross-origin parent; ignore.
     }
@@ -126,7 +127,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['style', 'class'],
+      attributeFilter: ['style', 'class', 'open', 'hidden'],
     });
   }
 })();

@@ -4,7 +4,7 @@ A dependency-free Manifest V3 Chrome extension that embeds the **real YOPmail we
 inside the toolbar popup. Type an address, read the inbox, and open it in a tab when you
 need the full site — no API scraping, no third-party service.
 
-Current version: **1.2.2**
+Current version: **1.2.3**
 
 ## Screenshots
 
@@ -93,6 +93,8 @@ details make this work inside a popup:
   the popup `window.top` is the extension page (cross-origin), so that call throws and the
   widget never appears. The extension forwards the request to the same-origin webmail
   frame, so the Turnstile widget is rendered **inside the popup iframe**.
+- After a passed check YOPmail reloads the list only if it believes it is not framed, so
+  `frame-top.js` makes the webmail page under the popup see itself as top-level.
 - A hint bar with **Open in tab** appears while the challenge is displayed and clears once
   it is solved.
 
@@ -125,6 +127,7 @@ Always use **Open in tab** if the embedded view does not load correctly.
 - `rules.json` — DNR rules that remove framing/CSP headers from YOPmail responses.
 - `popup.html`, `popup.css`, `popup.js` — popup UI and logic.
 - `background.js` — service worker; persists session cookies after a human check.
+- `frame-top.js` — MAIN-world script that lets the embedded webmail reload after a human check.
 - `content-script.js` — MAIN-world script that renders the human check inside the frame.
 - `content-script-isolated.js` — isolated-world detector for the wall and the empty list.
 - `docs/screenshots/` — screenshots used in this README (not shipped in the zip).
